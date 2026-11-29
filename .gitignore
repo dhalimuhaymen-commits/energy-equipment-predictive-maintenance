@@ -1,0 +1,24 @@
+
+# Python environment
+.venv/
+venv/
+
+# Python cache
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local system and editor files
+.DS_Store
+.vscode/
+
+# Generated data and model artifacts
+data/*.csv
+outputs/
+
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
