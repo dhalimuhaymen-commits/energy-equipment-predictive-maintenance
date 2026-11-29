@@ -72,8 +72,42 @@ Each `N(0, σ)` is a separate Gaussian noise draw with mean zero and standard de
 
 The split fractions are tailored to the simulator’s known fault schedule. The test window uses the same assets, daily load pattern, and fault signature as validation. Every fault produces a large, immediate shift in all five sensors, and the clean training labels are available by construction. The dataset contains no gradual degradation, maintenance outcomes, or real fuel-cell telemetry. Treat the scores as a benchmark for detecting simulated faults on these assets. Event-level detection delay and field performance require a benchmark with more varied fault episodes and operating conditions.
 
-## Next steps
+## Phase 2A fuel-cell-inspired degradation simulator
 
-- Add maintenance event logs, gradual degradation, and healthy operating transitions.
-- Measure how quickly each method detects an episode and how often it generates a false incident.
-- Evaluate on held-out assets and integrate a suitable public condition-monitoring dataset with documented labels and licensing.
+This is an illustrative simulation with invented coefficients. Phase 1 continues to use its original CSV.
+
+Run the new generator with:
+
+```bash
+python -m src.generate_degradation_data --days 60 --assets 6 --seed 42
+```
+
+The module writes two separate files under `data/` by default. Use `--output-dir` to choose another directory or `--missing-rate` to change the default 1% probability per sensor reading.
+
+| File | Columns |
+|---|---|
+| `synthetic_degradation_telemetry.csv` | `timestamp`, `asset_id`, `load_fraction`, `current_a`, `voltage_v`, `power_kw`, `temperature_c`, `fuel_flow_slpm`, `air_flow_slpm` |
+| `synthetic_degradation_events.csv` | `timestamp`, `asset_id`, `event_type` (degradation onset or maintenance), `severity` (mild, moderate, or severe) |
+
+Timestamps are hourly from January 1, 2026 at midnight, with no assigned timezone. Both files are sorted by timestamp and asset ID. Flow is expressed in standard liters per minute. The telemetry has one row per asset-hour. The event log provides two ground-truth events per asset for joining by asset ID and timestamp.
+
+### Simulator equations
+
+1. **Load.** At hour `t`, load is `L(t) = clip(b + a sin(2πt/24 + φ) + step + noise, 0.25, 1.0)`. Each asset draws a baseline `b` from 0.50–0.72, amplitude `a` from 0.08–0.20, and phase `φ` from 0–2π. Each day it draws a load step from −0.10, 0, or +0.10. Hourly load noise has standard deviation 0.02.
+2. **Degradation.** For a run of `T` hours, onset `o` is drawn at 20–45% of the run and maintenance `m` at 65–85%, rounded down to whole hours. Severity cycles through mild, moderate, and severe by asset. Each asset draws a target voltage loss `P` of 0.4–1.0 V, 3–6 V, or 8–14 V, respectively. Loss is zero through the onset hour, then rises by `r = P/(m − o)` volts per hour. At maintenance, a random 45–85% of the target loss is removed. From then on the remaining loss grows at `0.35r`, capped at `P`. Mild losses are smaller than the voltage sensor's noise standard deviation, so healthy and mildly degraded readings can overlap even at similar loads.
+3. **Ideal sensor signals.** Current is `I = I_max × L`, with `I_max` drawn from 210–260 A per asset. Voltage is `V = V_base − 28L − loss`, with `V_base` drawn from 408–418 V per asset. Power is `V × I / 1000` kW. At the same load, gradual voltage loss therefore lowers power. Temperature is `670 + 85L` °C, fuel flow is `12 + 36L`, and air flow is `100 + 220L`.
+4. **Measurement effects.** In CSV sensor order (current, voltage, power, temperature, fuel flow, air flow), independent zero-mean Gaussian noise has standard deviations `[0.8, 1.1, 0.45, 1.8, 0.35, 1.5]`. Each sensor drifts linearly from zero bias to an asset-specific endpoint drawn uniformly within ±`[1.8, 1.4, 0.7, 3, 0.8, 3]` in the same units. Sensor readings are independently blanked with the configured probability. Timestamps, asset IDs, and load are always recorded. The same seed and settings reproduce both tables.
+
+### Limitations
+
+The equations use simplified load relationships and one voltage-loss mechanism. They omit electrochemistry, thermal inertia, efficiency changes, startup and shutdown behavior, and real maintenance procedures. Independent sensor errors can make measured power differ from measured voltage times measured current. Independent missing values approximate sporadic gaps, while real telemetry can also have prolonged or correlated outages. The event log reflects the simulator's exact schedule. Field onset times and maintenance effects are often uncertain.
+
+
+## Next steps
+- Train and evaluate anomaly detection methods on the degradation dataset.
+- Add load-adjusted rolling features using only current and past measurements.
+- Compare Isolation Forest with sensor thresholds and trend-based detection.
+- Measure event-level detection, false alerts, and detection delay.
+- Evaluate generalization to held-out assets.
+- Benchmark suitable publicly available experimental fuel-cell data separately.
+
