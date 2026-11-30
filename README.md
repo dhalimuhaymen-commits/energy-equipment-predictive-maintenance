@@ -103,11 +103,45 @@ Timestamps are hourly from January 1, 2026 at midnight, with no assigned timezon
 The equations use simplified load relationships and one voltage-loss mechanism. They omit electrochemistry, thermal inertia, efficiency changes, startup and shutdown behavior, and real maintenance procedures. Independent sensor errors can make measured power differ from measured voltage times measured current. Independent missing values approximate sporadic gaps, while real telemetry can also have prolonged or correlated outages. The event log reflects the simulator's exact schedule. Field onset times and maintenance effects are often uncertain.
 
 
-## Next steps
-- Train and evaluate anomaly detection methods on the degradation dataset.
-- Add load-adjusted rolling features using only current and past measurements.
-- Compare Isolation Forest with sensor thresholds and trend-based detection.
-- Measure event-level detection, false alerts, and detection delay.
-- Evaluate generalization to held-out assets.
-- Benchmark suitable publicly available experimental fuel-cell data separately.
+## Phase 2B degradation detection benchmark
 
+```bash
+python -m src.detect_degradation
+```
+
+This command generates Phase 2A telemetry and event logs in memory and writes the final report to `outputs/degradation_metrics.json`. The Phase 1 dashboard continues to read its original artifacts.
+
+### Partitions and leakage controls
+
+A single default run contains six assets whose long degradation windows overlap. Residual degradation also persists after maintenance. A common time cutoff cannot reliably divide that run into healthy training and two evaluation windows with complete episodes. This benchmark uses three independent 60-day runs with 12 assets each, using seeds 42 for training, 43 for validation, and 44 for test. IDs are scoped by run because the simulator reuses local IDs. Each run contains four assets of each simulated severity and complete event windows. This setup tests transfer to fresh simulated assets under the same simulator assumptions.
+
+The event log identifies pre-onset training history and labels evaluation rows. The scoring code only reads timestamp, asset ID, load, voltage, and power. Timestamp and ID order and group readings. The forest fits only on voltage and power deficits. The model and load baselines are fit once on complete pre-onset training rows. Each method selects the cutoff that maximizes validation reading F1, breaking ties in favor of the highest cutoff. Then both models and cutoffs are frozen for the test evaluation.
+
+### Detectors and missing data
+
+- **Isolation Forest** scores how unusual the voltage and power deficits are together. A deficit is the expected value at the observed load minus the observed value. Expected voltage uses a straight line in load, and expected power uses load and load squared. Both fits pool healthy training assets.
+- **Load-adjusted voltage threshold** alerts when the voltage deficit reaches its cutoff.
+- **Causal rolling voltage trend** compares the mean voltage deficit of the latest 24 hours, including the current reading, with the mean over the preceding 72 hours. It checks for a worsening deficit while reducing sensitivity to an asset's fixed voltage offset. It requires at least 18 and 54 valid readings in the respective windows.
+
+A method abstains when its required current measurement is missing or its history is too short. The rolling means skip missing values within each window. Abstentions count as no alert for reading metrics, so an abstention on a degraded hour counts as a miss. No future reading fills a missing measurement.
+
+### Evaluation and measured results
+
+A reading is positive from the onset hour through the hour before maintenance. Earlier readings are healthy. Maintenance and later hours are excluded because maintenance restores only part of the simulated loss. Reading precision, recall, and F1 use the same definitions as Phase 1. The test has 13,051 eligible readings, including 7,205 degraded readings and 5,846 healthy readings.
+
+An alert episode is a consecutive run of flagged hours on one asset. Any unflagged or unscored hour breaks the run. An event is detected when an alert episode starts on that asset at or after onset and before maintenance. An alert already active at onset earns no credit unless a new episode starts within the window. Each event is counted once. Delay is the number of hours from onset to its first matching alert, and the median includes detected events only. False alert episodes start before onset. The false alert rate divides their count by pre-onset asset-hours divided by 24, including hours when scoring was unavailable.
+
+| Method | Reading precision | Reading recall | Reading F1 | Events detected | False episodes per healthy asset-day | Healthy hours flagged | Median delay |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Isolation Forest | 55.24% | 98.02% | 70.66% | 12/12 | 0.542 | 97.90% | 15 h |
+| Load-adjusted voltage threshold | 56.37% | 95.38% | 70.86% | 12/12 | 1.281 | 90.97% | 52 h |
+| Causal rolling voltage trend | 61.56% | 95.46% | 74.85% | 12/12 | 0.632 | 73.47% | 44 h |
+
+### Limitations
+
+This is an illustrative benchmark with invented coefficients and one simulated test cohort. Asset baselines differ, mild loss overlaps with healthy noise and drift, and all assets eventually degrade. F1 tuning on these fault-heavy runs favors frequent alerts. Adjacent flags can merge into one long episode, so the episode rate should be read alongside the fraction of healthy hours flagged. The high event recall and short delays come with substantial alert burden. Field evaluation would need more diverse operating conditions, longer healthy periods, and independently verified events.
+
+## Next steps
+
+- Tune a future benchmark against an explicit alert budget with fresh validation and test cohorts.
+- Benchmark suitable publicly available experimental fuel-cell data separately.
